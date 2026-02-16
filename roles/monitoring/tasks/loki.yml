@@ -1,0 +1,309 @@
+---
+# ===== LOKI SERVER (on monitoring host only) =====
+- name: Create loki user
+  ansible.builtin.user:
+    name: loki
+    shell: /bin/false
+    system: true
+    create_home: false
+  when: inventory_hostname in groups['monitoring']
+
+- name: Create Loki directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: loki
+    group: loki
+    mode: '0755'
+  loop:
+    - /etc/loki
+    - /var/lib/loki
+    - /var/lib/loki/chunks
+    - /var/lib/loki/index
+  when: inventory_hostname in groups['monitoring']
+
+- name: Check if Loki is already installed
+  ansible.builtin.stat:
+    path: /usr/local/bin/loki
+  register: loki_binary
+  when: inventory_hostname in groups['monitoring']
+
+- name: Download Loki
+  ansible.builtin.get_url:
+    url: "https://github.com/grafana/loki/releases/download/v{{ loki_version }}/loki-linux-amd64.zip"
+    dest: /tmp/loki.zip
+    mode: '0644'
+  when: 
+    - inventory_hostname in groups['monitoring']
+    - not loki_binary.stat.exists
+
+- name: Install unzip
+  ansible.builtin.apt:
+    name: unzip
+    state: present
+  when: inventory_hostname in groups['monitoring']
+
+- name: Extract Loki
+  ansible.builtin.unarchive:
+    src: /tmp/loki.zip
+    dest: /tmp/
+    remote_src: true
+  when: 
+    - inventory_hostname in groups['monitoring']
+    - not loki_binary.stat.exists
+
+- name: Copy Loki binary
+  ansible.builtin.copy:
+    src: /tmp/loki-linux-amd64
+    dest: /usr/local/bin/loki
+    remote_src: true
+    mode: '0755'
+    owner: loki
+    group: loki
+  when: 
+    - inventory_hostname in groups['monitoring']
+    - not loki_binary.stat.exists
+
+- name: Create Loki config
+  ansible.builtin.copy:
+    dest: /etc/loki/loki-config.yml
+    owner: loki
+    group: loki
+    mode: '0644'
+    content: |
+      auth_enabled: false
+
+      server:
+        http_listen_address: 0.0.0.0
+        http_listen_port: {{ loki_port }}
+        grpc_listen_port: 9096
+
+      common:
+        path_prefix: /var/lib/loki
+        storage:
+          filesystem:
+            chunks_directory: /var/lib/loki/chunks
+            rules_directory: /var/lib/loki/rules
+        replication_factor: 1
+        ring:
+          instance_addr: 127.0.0.1
+          kvstore:
+            store: inmemory
+
+      schema_config:
+        configs:
+          - from: 2020-10-24
+            store: boltdb-shipper
+            object_store: filesystem
+            schema: v11
+            index:
+              prefix: index_
+              period: 24h
+
+      limits_config:
+        retention_period: 744h  # 31 days
+        ingestion_rate_mb: 10
+        ingestion_burst_size_mb: 20
+
+      chunk_store_config:
+        max_look_back_period: 0s
+
+      table_manager:
+        retention_deletes_enabled: true
+        retention_period: 744h
+
+      compactor:
+        working_directory: /var/lib/loki/compactor
+        shared_store: filesystem
+        compaction_interval: 10m
+        retention_enabled: true
+        retention_delete_delay: 2h
+        retention_delete_worker_count: 150
+  when: inventory_hostname in groups['monitoring']
+
+- name: Create Loki systemd service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/loki.service
+    content: |
+      [Unit]
+      Description=Loki Log Aggregation System
+      After=network.target
+
+      [Service]
+      User=loki
+      Group=loki
+      Type=simple
+      ExecStart=/usr/local/bin/loki -config.file=/etc/loki/loki-config.yml
+      Restart=on-failure
+      RestartSec=5s
+
+      [Install]
+      WantedBy=multi-user.target
+    mode: '0644'
+  when: inventory_hostname in groups['monitoring']
+
+- name: Start and enable Loki
+  ansible.builtin.systemd:
+    name: loki
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: inventory_hostname in groups['monitoring']
+
+# ===== PROMTAIL (on ALL nodes) =====
+- name: Create promtail user
+  ansible.builtin.user:
+    name: promtail
+    shell: /bin/false
+    system: true
+    create_home: false
+    groups: adm,systemd-journal
+    append: true
+
+- name: Create Promtail directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: promtail
+    group: promtail
+    mode: '0755'
+  loop:
+    - /etc/promtail
+    - /var/lib/promtail
+
+- name: Check if Promtail is already installed
+  ansible.builtin.stat:
+    path: /usr/local/bin/promtail
+  register: promtail_binary
+
+- name: Download Promtail
+  ansible.builtin.get_url:
+    url: "https://github.com/grafana/loki/releases/download/v{{ promtail_version }}/promtail-linux-amd64.zip"
+    dest: /tmp/promtail.zip
+    mode: '0644'
+  when: not promtail_binary.stat.exists
+
+- name: Extract Promtail
+  ansible.builtin.unarchive:
+    src: /tmp/promtail.zip
+    dest: /tmp/
+    remote_src: true
+  when: not promtail_binary.stat.exists
+
+- name: Copy Promtail binary
+  ansible.builtin.copy:
+    src: /tmp/promtail-linux-amd64
+    dest: /usr/local/bin/promtail
+    remote_src: true
+    mode: '0755'
+    owner: promtail
+    group: promtail
+  when: not promtail_binary.stat.exists
+
+- name: Create Promtail config
+  ansible.builtin.copy:
+    dest: /etc/promtail/promtail-config.yml
+    owner: promtail
+    group: promtail
+    mode: '0644'
+    content: |
+      server:
+        http_listen_port: 9080
+        grpc_listen_port: 0
+
+      positions:
+        filename: /var/lib/promtail/positions.yaml
+
+      clients:
+        - url: http://{{ hostvars[groups['monitoring'][0]]['ansible_default_ipv4']['address'] }}:{{ loki_port }}/loki/api/v1/push
+
+      scrape_configs:
+        # System logs
+        - job_name: system
+          static_configs:
+            - targets:
+                - localhost
+              labels:
+                job: varlogs
+                host: {{ inventory_hostname }}
+                __path__: /var/log/*log
+
+        # Syslog
+        - job_name: syslog
+          static_configs:
+            - targets:
+                - localhost
+              labels:
+                job: syslog
+                host: {{ inventory_hostname }}
+                __path__: /var/log/syslog
+
+        # Auth logs
+        - job_name: auth
+          static_configs:
+            - targets:
+                - localhost
+              labels:
+                job: auth
+                host: {{ inventory_hostname }}
+                __path__: /var/log/auth.log
+
+        # Kubernetes logs (if exists)
+        - job_name: kubernetes
+          static_configs:
+            - targets:
+                - localhost
+              labels:
+                job: kubernetes
+                host: {{ inventory_hostname }}
+                __path__: /var/log/pods/*/*/*.log
+          pipeline_stages:
+            - cri: {}
+
+        # Containerd logs
+        - job_name: containerd
+          static_configs:
+            - targets:
+                - localhost
+              labels:
+                job: containerd
+                host: {{ inventory_hostname }}
+                __path__: /var/log/containerd.log
+
+        # Journal logs
+        - job_name: journal
+          journal:
+            max_age: 12h
+            labels:
+              job: systemd-journal
+              host: {{ inventory_hostname }}
+          relabel_configs:
+            - source_labels: ['__journal__systemd_unit']
+              target_label: 'unit'
+
+- name: Create Promtail systemd service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/promtail.service
+    content: |
+      [Unit]
+      Description=Promtail Log Collector
+      After=network.target
+
+      [Service]
+      User=promtail
+      Group=promtail
+      Type=simple
+      ExecStart=/usr/local/bin/promtail -config.file=/etc/promtail/promtail-config.yml
+      Restart=on-failure
+      RestartSec=5s
+
+      [Install]
+      WantedBy=multi-user.target
+    mode: '0644'
+
+- name: Start and enable Promtail
+  ansible.builtin.systemd:
+    name: promtail
+    state: started
+    enabled: true
+    daemon_reload: true

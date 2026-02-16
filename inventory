@@ -1,0 +1,15 @@
+[masters]
+192.168.1.15 ansible_user=ubuntu
+
+[workers]
+192.168.1.37 ansible_user=ubuntu
+192.168.1.65 ansible_user=ubuntu
+192.168.1.84 ansible_user=ubuntu
+
+[kubernetes:children]
+masters
+workers
+
+[monitoring]
+192.168.1.15 ansible_user=ubuntu
+

@@ -1,0 +1,134 @@
+---
+# File: roles/monitoring/tasks/fix-k8s-targets.yml
+# Description: Regenerate Kubernetes token and fix Prometheus targets
+# Include this in main.yml or run separately
+
+- name: Start fixing Kubernetes targets
+  debug:
+    msg: "🔧 Début de la correction des targets Kubernetes..."
+
+- name: Verify Prometheus ServiceAccount exists
+  shell: kubectl get serviceaccount prometheus -n monitoring
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: sa_check
+  changed_when: false
+
+- name: Delete old prometheus-token secret
+  shell: kubectl delete secret prometheus-token -n monitoring
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: delete_secret
+  failed_when: false
+  changed_when: delete_secret.rc == 0
+
+- name: Create new prometheus-token secret
+  shell: |
+    kubectl apply -f - <<EOF
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: prometheus-token
+      namespace: monitoring
+      annotations:
+        kubernetes.io/service-account.name: prometheus
+    type: kubernetes.io/service-account-token
+    EOF
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: create_secret
+  changed_when: "'created' in create_secret.stdout or 'configured' in create_secret.stdout"
+
+- name: Wait for token generation
+  pause:
+    seconds: 15
+    prompt: "⏳ Attente de la génération du token Kubernetes..."
+
+- name: Retrieve Kubernetes token
+  shell: |
+    kubectl get secret prometheus-token -n monitoring -o jsonpath='{.data.token}' | base64 -d
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: k8s_token
+  changed_when: false
+  no_log: true
+
+- name: Validate token with Kubernetes API
+  uri:
+    url: "https://localhost:6443/api/v1/nodes"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ k8s_token.stdout }}"
+    validate_certs: false
+    status_code: 200
+  register: api_test
+  changed_when: false
+
+- name: Save token to Prometheus directory
+  copy:
+    content: "{{ k8s_token.stdout }}"
+    dest: /etc/prometheus/k8s-token
+    owner: prometheus
+    group: prometheus
+    mode: '0600'
+  no_log: true
+
+- name: Ensure CA certificate exists
+  stat:
+    path: /etc/prometheus/k8s-ca.crt
+  register: ca_cert
+
+- name: Copy Kubernetes CA certificate
+  copy:
+    src: /etc/kubernetes/pki/ca.crt
+    dest: /etc/prometheus/k8s-ca.crt
+    remote_src: true
+    owner: prometheus
+    group: prometheus
+    mode: '0644'
+  when: not ca_cert.stat.exists
+
+- name: Validate Prometheus configuration
+  command: promtool check config /etc/prometheus/prometheus.yml
+  register: config_check
+  changed_when: false
+
+- name: Restart Prometheus service
+  systemd:
+    name: prometheus
+    state: restarted
+    daemon_reload: true
+
+- name: Wait for Prometheus to restart
+  wait_for:
+    port: 9090
+    delay: 2
+    timeout: 30
+
+- name: Wait for Prometheus to be ready
+  uri:
+    url: "http://localhost:9090/-/ready"
+    method: GET
+    status_code: 200
+  register: prometheus_ready
+  until: prometheus_ready.status == 200
+  retries: 20
+  delay: 1
+  changed_when: false
+
+- name: Retrieve Prometheus targets
+  uri:
+    url: "http://localhost:9090/api/v1/targets"
+    method: GET
+    return_content: true
+  register: targets
+  changed_when: false
+
+- name: Display correction results
+  debug:
+    msg:
+      - "✅ Correction terminée avec succès !"
+      - "Token Kubernetes : {{ k8s_token.stdout | length }} caractères"
+      - "Token valide : HTTP {{ api_test.status }}"
+      - "Prometheus : redémarré et prêt"
+      - "Vérifiez les targets : http://{{ ansible_default_ipv4.address }}:9090/targets"

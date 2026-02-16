@@ -1,0 +1,50 @@
+---
+# ==================================================================
+# Ansible Galaxy Requirements
+# ==================================================================
+# Installation : ansible-galaxy install -r requirements.yml
+# ==================================================================
+
+# Option 1 : Installation depuis GitHub (recommandé pour développement)
+roles:
+  - src: https://github.com/MedChedliK/k8s-ansible.git
+    scm: git
+    version: main
+    name: common
+
+  - src: https://github.com/MedChedliK/k8s-ansible.git
+    scm: git
+    version: main
+    name: k8s-master
+
+  - src: https://github.com/MedChedliK/k8s-ansible.git
+    scm: git
+    version: main
+    name: k8s-worker
+
+  - src: https://github.com/MedChedliK/k8s-ansible.git
+    scm: git
+    version: main
+    name: monitoring
+
+# Option 2 : Installation depuis Galaxy (une fois publiés)
+# Décommenter après publication sur Galaxy
+# roles:
+#   - name: MedChedliK.common
+#     version: "1.0.0"
+#
+#   - name: MedChedliK.k8s_master
+#     version: "1.0.0"
+#
+#   - name: MedChedliK.k8s_worker
+#     version: "1.0.0"
+#
+#   - name: MedChedliK.monitoring
+#     version: "1.0.0"
+
+# Collections (optionnel)
+collections:
+  - name: kubernetes.core
+    version: ">=2.3.0"
+  - name: community.general
+    version: ">=5.0.0"

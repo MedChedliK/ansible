@@ -1,0 +1,23 @@
+---
+galaxy_info:
+# BEGIN ANSIBLE MANAGED BLOCK - VERSION
+  role_name: common
+  namespace: MedChedliK
+  version: 1.0.0
+  company: DevOps Team
+  github_branch: main
+# END ANSIBLE MANAGED BLOCK - VERSION
+  author: DevOps Team
+  description: Common configuration for Kubernetes nodes
+  license: MIT
+  min_ansible_version: 2.9
+  platforms:
+    - name: Ubuntu
+      versions:
+        - focal
+        - jammy
+  galaxy_tags:
+    - kubernetes
+    - containerd
+
+dependencies: []

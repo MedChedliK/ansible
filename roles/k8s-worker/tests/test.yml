@@ -1,0 +1,6 @@
+---
+- name: Test k8s-worker role
+  hosts: workers
+  remote_user: root
+  roles:
+    - k8s-worker

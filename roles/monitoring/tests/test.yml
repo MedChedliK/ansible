@@ -1,0 +1,6 @@
+---
+- name: Test monitoring role
+  hosts: monitoring
+  remote_user: root
+  roles:
+    - monitoring

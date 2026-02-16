@@ -1,0 +1,84 @@
+---
+- name: Install Grafana dependencies
+  ansible.builtin.apt:
+    name:
+      - adduser
+      - libfontconfig1
+    state: present
+
+- name: Check if Grafana is installed
+  ansible.builtin.command: dpkg-query -W grafana-enterprise
+  register: grafana_check
+  failed_when: false
+  changed_when: false
+
+- name: Download Grafana
+  ansible.builtin.get_url:
+    url: "https://dl.grafana.com/enterprise/release/grafana-enterprise_{{ grafana_version }}_amd64.deb"
+    dest: /tmp/grafana.deb
+    mode: '0644'
+  when: grafana_check.rc != 0
+
+- name: Install Grafana
+  ansible.builtin.apt:
+    deb: /tmp/grafana.deb
+    state: present
+  when: grafana_check.rc != 0
+
+- name: Configure Grafana datasource
+  ansible.builtin.copy:
+    dest: /etc/grafana/provisioning/datasources/prometheus.yml
+    content: |
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          type: prometheus
+          access: proxy
+          url: http://localhost:9090
+          isDefault: true
+        - name: Loki
+          type: loki
+          access: proxy
+          url: http://localhost:{{ loki_port }}
+          jsonData:
+            maxLines: 1000
+    mode: '0644'
+  notify: Restart grafana
+
+- name: Configure Grafana dashboards provider
+  ansible.builtin.copy:
+    dest: /etc/grafana/provisioning/dashboards/default.yml
+    content: |
+      apiVersion: 1
+      providers:
+        - name: 'default'
+          orgId: 1
+          folder: ''
+          type: file
+          disableDeletion: false
+          updateIntervalSeconds: 10
+          allowUiUpdates: true
+          options:
+            path: /var/lib/grafana/dashboards
+    mode: '0644'
+  notify: Restart grafana
+
+- name: Create Grafana dashboards directory
+  ansible.builtin.file:
+    path: /var/lib/grafana/dashboards
+    state: directory
+    owner: grafana
+    group: grafana
+    mode: '0755'
+
+- name: Start and enable Grafana
+  ansible.builtin.systemd:
+    name: grafana-server
+    state: started
+    enabled: true
+
+- name: Wait for Grafana
+  ansible.builtin.wait_for:
+    port: "{{ grafana_port }}"
+    delay: 5
+    timeout: 60

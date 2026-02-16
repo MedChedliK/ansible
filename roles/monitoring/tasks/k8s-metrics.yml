@@ -1,0 +1,185 @@
+---
+# ====== METRICS SERVER ======
+- name: Check if metrics-server exists
+  ansible.builtin.shell: kubectl get deployment metrics-server -n kube-system 2>/dev/null
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: metrics_server_check
+  failed_when: false
+  changed_when: false
+
+- name: Deploy Metrics Server
+  ansible.builtin.shell: |
+    kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  when: metrics_server_check.rc != 0
+  register: metrics_deploy
+  changed_when: "'created' in metrics_deploy.stdout"
+
+- name: Patch Metrics Server for local testing
+  ansible.builtin.shell: |
+    kubectl patch deployment metrics-server -n kube-system --type='json' \
+      -p='[{"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"}]'
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  when: metrics_server_check.rc != 0
+  failed_when: false
+
+- name: Wait for Metrics Server
+  ansible.builtin.shell: |
+    kubectl wait --for=condition=available --timeout=300s deployment/metrics-server -n kube-system
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  when: metrics_server_check.rc != 0
+  failed_when: false
+
+# ====== KUBE-STATE-METRICS ======
+- name: Check if kube-state-metrics exists
+  ansible.builtin.shell: kubectl get deployment kube-state-metrics -n kube-system 2>/dev/null
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: ksm_check
+  failed_when: false
+  changed_when: false
+
+- name: Create kube-state-metrics manifests directory
+  ansible.builtin.file:
+    path: /tmp/kube-state-metrics
+    state: directory
+    mode: '0755'
+  when: ksm_check.rc != 0
+
+- name: Download kube-state-metrics manifests
+  ansible.builtin.get_url:
+    url: "{{ item }}"
+    dest: "/tmp/kube-state-metrics/{{ item | basename }}"
+    mode: '0644'
+  loop:
+    - https://raw.githubusercontent.com/kubernetes/kube-state-metrics/main/examples/standard/service-account.yaml
+    - https://raw.githubusercontent.com/kubernetes/kube-state-metrics/main/examples/standard/cluster-role.yaml
+    - https://raw.githubusercontent.com/kubernetes/kube-state-metrics/main/examples/standard/cluster-role-binding.yaml
+    - https://raw.githubusercontent.com/kubernetes/kube-state-metrics/main/examples/standard/deployment.yaml
+    - https://raw.githubusercontent.com/kubernetes/kube-state-metrics/main/examples/standard/service.yaml
+  when: ksm_check.rc != 0
+
+- name: Deploy kube-state-metrics
+  ansible.builtin.shell: |
+    kubectl apply -f /tmp/kube-state-metrics/
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  when: ksm_check.rc != 0
+  register: ksm_deploy
+  changed_when: "'created' in ksm_deploy.stdout or 'configured' in ksm_deploy.stdout"
+
+- name: Wait for kube-state-metrics
+  ansible.builtin.shell: |
+    kubectl wait --for=condition=available --timeout=300s deployment/kube-state-metrics -n kube-system
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  when: ksm_check.rc != 0
+  failed_when: false
+
+# ====== PROMETHEUS RBAC ======
+- name: Create Prometheus namespace
+  ansible.builtin.shell: |
+    kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  changed_when: false
+
+- name: Create Prometheus RBAC
+  ansible.builtin.copy:
+    dest: /tmp/prometheus-rbac.yaml
+    content: |
+      ---
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: prometheus
+        namespace: monitoring
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata:
+        name: prometheus
+      rules:
+      - apiGroups: [""]
+        resources:
+        - nodes
+        - nodes/metrics
+        - nodes/proxy
+        - services
+        - endpoints
+        - pods
+        verbs: ["get", "list", "watch"]
+      - apiGroups: [""]
+        resources:
+        - configmaps
+        verbs: ["get"]
+      - apiGroups:
+        - extensions
+        - networking.k8s.io
+        resources:
+        - ingresses
+        verbs: ["get", "list", "watch"]
+      - nonResourceURLs: ["/metrics", "/metrics/cadvisor"]
+        verbs: ["get"]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: prometheus
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: prometheus
+      subjects:
+      - kind: ServiceAccount
+        name: prometheus
+        namespace: monitoring
+    mode: '0644'
+
+- name: Apply Prometheus RBAC
+  ansible.builtin.shell: |
+    kubectl apply -f /tmp/prometheus-rbac.yaml
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: rbac_apply
+  changed_when: "'created' in rbac_apply.stdout or 'configured' in rbac_apply.stdout"
+
+- name: Get Prometheus ServiceAccount token
+  ansible.builtin.shell: |
+    kubectl apply -f - <<EOF
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: prometheus-token
+      namespace: monitoring
+      annotations:
+        kubernetes.io/service-account.name: prometheus
+    type: kubernetes.io/service-account-token
+    EOF
+    sleep 5
+    kubectl get secret prometheus-token -n monitoring -o jsonpath='{.data.token}' | base64 -d
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: prometheus_token
+  changed_when: false
+
+- name: Save Prometheus token
+  ansible.builtin.copy:
+    content: "{{ prometheus_token.stdout }}"
+    dest: /etc/prometheus/k8s-token
+    owner: prometheus
+    group: prometheus
+    mode: '0600'
+
+- name: Copy Kubernetes CA certificate
+  ansible.builtin.copy:
+    src: /etc/kubernetes/pki/ca.crt
+    dest: /etc/prometheus/k8s-ca.crt
+    remote_src: true
+    owner: prometheus
+    group: prometheus
+    mode: '0644'

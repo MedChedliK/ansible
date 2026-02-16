@@ -1,0 +1,147 @@
+---
+- name: Test reachability
+  ansible.builtin.ping:
+
+- name: Update apt cache
+  ansible.builtin.apt:
+    update_cache: true
+    autoclean: true
+
+- name: Upgrade all packages
+  ansible.builtin.apt:
+    upgrade: "full"
+
+- name: Install prerequisites
+  ansible.builtin.apt:
+    name:
+      - curl
+      - ca-certificates
+      - apt-transport-https
+      - gnupg
+      - qemu-guest-agent
+    state: present
+
+- name: Install containerd
+  ansible.builtin.apt:
+    name: containerd
+    state: present
+
+- name: Start and enable containerd
+  ansible.builtin.service:
+    name: containerd
+    state: started
+    enabled: true
+
+- name: Ensure /etc/containerd exists
+  ansible.builtin.file:
+    path: /etc/containerd
+    state: directory
+    mode: '0755'
+
+- name: Remove existing containerd config
+  ansible.builtin.file:
+    path: "{{ containerd_config_path }}"
+    state: absent
+
+- name: Generate default containerd config
+  ansible.builtin.shell: |
+    set -o pipefail
+    containerd config default | tee {{ containerd_config_path }} >/dev/null
+  args:
+    executable: /bin/bash
+    creates: "{{ containerd_config_path }}"
+
+- name: Enable SystemdCgroup in containerd
+  ansible.builtin.replace:
+    path: "{{ containerd_config_path }}"
+    regexp: 'SystemdCgroup = false'
+    replace: 'SystemdCgroup = true'
+  notify: Restart containerd
+
+- name: Disable swap now
+  ansible.builtin.command: swapoff -a
+  changed_when: false
+
+- name: Disable swap in /etc/fstab
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([^#].*?\sswap\s+sw\s+.*)$'
+    replace: '# \1'
+
+- name: Enable IPv4 forwarding
+  ansible.builtin.replace:
+    path: /etc/sysctl.conf
+    regexp: '^#net\.ipv4\.ip_forward=1$'
+    replace: 'net.ipv4.ip_forward=1'
+
+- name: Apply sysctl changes
+  ansible.builtin.command: sysctl -p
+  changed_when: false
+
+- name: Load br_netfilter module config
+  ansible.builtin.lineinfile:
+    path: /etc/modules-load.d/k8s.conf
+    line: br_netfilter
+    create: true
+    mode: '0644'
+
+- name: Load br_netfilter module
+  ansible.builtin.command: modprobe br_netfilter
+  changed_when: false
+
+- name: Ensure /etc/apt/keyrings exists
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: '0755'
+
+- name: Remove old Kubernetes keyrings
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+    - /usr/share/keyrings/kubernetes-apt-keyring.gpg_armored
+
+- name: Download Kubernetes APT key
+  ansible.builtin.get_url:
+    url: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_version }}/deb/Release.key"
+    dest: /usr/share/keyrings/kubernetes-apt-keyring.gpg_armored
+    mode: '0644'
+
+- name: Dearmor Kubernetes key
+  ansible.builtin.shell: |
+    set -o pipefail
+    gpg --dearmor < /usr/share/keyrings/kubernetes-apt-keyring.gpg_armored > /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+  args:
+    executable: /bin/bash
+    creates: /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+  no_log: true
+
+- name: Add Kubernetes apt repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/kubernetes.list
+    content: |
+      deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_version }}/deb/ /
+    mode: '0644'
+
+- name: Update apt cache after adding repo
+  ansible.builtin.apt:
+    update_cache: true
+
+- name: Install Kubernetes packages
+  ansible.builtin.apt:
+    name:
+      - kubeadm
+      - kubectl
+      - kubelet
+    state: present
+
+- name: Hold Kubernetes packages
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop:
+    - kubeadm
+    - kubectl
+    - kubelet

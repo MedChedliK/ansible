@@ -1,0 +1,24 @@
+---
+namespace: MedChedliK
+name: k8s_monitoring
+version: 1.0.0
+readme: README.md
+authors:
+  - DevOps Team <devops@example.com>
+description: Complete Kubernetes cluster setup with monitoring (Prometheus, Grafana, Loki)
+license:
+  - MIT
+tags:
+  - kubernetes
+  - k8s
+  - monitoring
+  - prometheus
+  - grafana
+  - loki
+  - observability
+  - infrastructure
+dependencies: {}
+repository: https://github.com/MedChedliK/k8s-ansible
+documentation: https://github.com/MedChedliK/k8s-ansible/blob/main/README.md
+homepage: https://github.com/MedChedliK/k8s-ansible
+issues: https://github.com/MedChedliK/k8s-ansible/issues

@@ -1,0 +1,724 @@
+---
+# ==============================================================================
+# PLAYBOOK: Configuration Galaxy pour k8s-ansible (VERSION SIMPLIFIÉE)
+# ==============================================================================
+# Ce playbook corrige et améliore la configuration Galaxy de vos rôles
+# Repository: https://github.com/MedChedliK/k8s-ansible.git
+# SANS BESOIN DE SUDO !
+# ==============================================================================
+
+- name: Configuration Galaxy - Préparation de l'environnement
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  become: false
+  vars:
+    project_dir: "{{ ansible_env.HOME }}/k8s/k8s-ansible"
+    github_username: "MedChedliK"
+    github_repo: "k8s-ansible"
+    roles_version: "1.0.0"
+    ansible_min_version: "2.9"
+    roles_list:
+      - name: common
+        description: "Common configuration for Kubernetes nodes (containerd, kubeadm, kubectl)"
+        galaxy_tags:
+          - kubernetes
+          - containerd
+          - kubeadm
+      - name: k8s-master
+        description: "Kubernetes master node configuration with cluster initialization"
+        galaxy_tags:
+          - kubernetes
+          - master
+          - control-plane
+        dependencies:
+          - role: common
+      - name: k8s-worker
+        description: "Kubernetes worker node configuration and cluster join"
+        galaxy_tags:
+          - kubernetes
+          - worker
+          - node
+        dependencies:
+          - role: common
+      - name: monitoring
+        description: "Complete monitoring stack (Prometheus, Grafana, Loki, Node Exporter)"
+        galaxy_tags:
+          - monitoring
+          - prometheus
+          - grafana
+          - loki
+          - observability
+
+  tasks:
+    # =========================================================================
+    # 1. VÉRIFICATION ET PRÉPARATION
+    # =========================================================================
+    - name: Vérifier que le projet existe
+      ansible.builtin.stat:
+        path: "{{ project_dir }}"
+      register: project_check
+      failed_when: not project_check.stat.exists
+
+    - name: Afficher les informations du projet
+      ansible.builtin.debug:
+        msg:
+          - "Projet trouvé : {{ project_dir }}"
+          - "Repository GitHub : https://github.com/{{ github_username }}/{{ github_repo }}"
+          - "Rôles à configurer : {{ roles_list | map(attribute='name') | list }}"
+          - "Version : {{ roles_version }}"
+
+    # =========================================================================
+    # 2. MISE À JOUR DES MÉTADONNÉES GALAXY
+    # =========================================================================
+    - name: Mise à jour des fichiers meta/main.yml
+      ansible.builtin.blockinfile:
+        path: "{{ project_dir }}/roles/{{ item.name }}/meta/main.yml"
+        marker: "# {mark} ANSIBLE MANAGED BLOCK - VERSION"
+        insertafter: "^galaxy_info:"
+        block: |2
+            role_name: {{ item.name }}
+            namespace: {{ github_username }}
+            version: {{ roles_version }}
+            company: DevOps Team
+            github_branch: main
+        create: false
+        backup: true
+      loop: "{{ roles_list }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # =========================================================================
+    # 3. CRÉATION DU FICHIER requirements.yml
+    # =========================================================================
+    - name: Créer requirements.yml pour Galaxy
+      ansible.builtin.copy:
+        dest: "{{ project_dir }}/requirements.yml"
+        mode: '0644'
+        backup: true
+        content: |
+          ---
+          # ==================================================================
+          # Ansible Galaxy Requirements
+          # ==================================================================
+          # Installation : ansible-galaxy install -r requirements.yml
+          # ==================================================================
+          
+          # Option 1 : Installation depuis GitHub (recommandé pour développement)
+          roles:
+            - src: https://github.com/{{ github_username }}/{{ github_repo }}.git
+              scm: git
+              version: main
+              name: common
+          
+            - src: https://github.com/{{ github_username }}/{{ github_repo }}.git
+              scm: git
+              version: main
+              name: k8s-master
+          
+            - src: https://github.com/{{ github_username }}/{{ github_repo }}.git
+              scm: git
+              version: main
+              name: k8s-worker
+          
+            - src: https://github.com/{{ github_username }}/{{ github_repo }}.git
+              scm: git
+              version: main
+              name: monitoring
+          
+          # Option 2 : Installation depuis Galaxy (une fois publiés)
+          # Décommenter après publication sur Galaxy
+          # roles:
+          #   - name: {{ github_username }}.common
+          #     version: "{{ roles_version }}"
+          #
+          #   - name: {{ github_username }}.k8s_master
+          #     version: "{{ roles_version }}"
+          #
+          #   - name: {{ github_username }}.k8s_worker
+          #     version: "{{ roles_version }}"
+          #
+          #   - name: {{ github_username }}.monitoring
+          #     version: "{{ roles_version }}"
+          
+          # Collections (optionnel)
+          collections:
+            - name: kubernetes.core
+              version: ">=2.3.0"
+            - name: community.general
+              version: ">=5.0.0"
+
+    # =========================================================================
+    # 4. CRÉATION DU FICHIER galaxy.yml (pour collections)
+    # =========================================================================
+    - name: Créer galaxy.yml pour publication de collection
+      ansible.builtin.copy:
+        dest: "{{ project_dir }}/galaxy.yml"
+        mode: '0644'
+        backup: true
+        content: |
+          ---
+          namespace: {{ github_username }}
+          name: k8s_monitoring
+          version: {{ roles_version }}
+          readme: README.md
+          authors:
+            - DevOps Team <devops@example.com>
+          description: Complete Kubernetes cluster setup with monitoring (Prometheus, Grafana, Loki)
+          license:
+            - MIT
+          tags:
+            - kubernetes
+            - k8s
+            - monitoring
+            - prometheus
+            - grafana
+            - loki
+            - observability
+            - infrastructure
+          dependencies: {}
+          repository: https://github.com/{{ github_username }}/{{ github_repo }}
+          documentation: https://github.com/{{ github_username }}/{{ github_repo }}/blob/main/README.md
+          homepage: https://github.com/{{ github_username }}/{{ github_repo }}
+          issues: https://github.com/{{ github_username }}/{{ github_repo }}/issues
+
+    # =========================================================================
+    # 5. MISE À JOUR DU .gitignore
+    # =========================================================================
+    - name: Créer/Mettre à jour .gitignore
+      ansible.builtin.blockinfile:
+        path: "{{ project_dir }}/.gitignore"
+        create: true
+        mode: '0644'
+        backup: true
+        block: |
+          # Ansible
+          *.retry
+          .ansible/
+          /tmp/
+          /ansible_facts/
+          
+          # Python
+          __pycache__/
+          *.py[cod]
+          *$py.class
+          .Python
+          venv/
+          
+          # Galaxy
+          *.tar.gz
+          releases/
+          
+          # OS
+          .DS_Store
+          Thumbs.db
+          
+          # IDE
+          .vscode/
+          .idea/
+          *.swp
+          *.swo
+          
+          # Logs
+          *.log
+          
+          # Secrets (IMPORTANT !)
+          **/secrets.yml
+          **/vault.yml
+          **/*_secret*
+          **/*_password*
+
+    # =========================================================================
+    # 6. CRÉATION DU CHANGELOG
+    # =========================================================================
+    - name: Créer CHANGELOG.md
+      ansible.builtin.copy:
+        dest: "{{ project_dir }}/CHANGELOG.md"
+        mode: '0644'
+        backup: true
+        content: |
+          # Changelog
+          
+          Toutes les modifications notables de ce projet seront documentées dans ce fichier.
+          
+          Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/),
+          et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
+          
+          ## [{{ roles_version }}] - {{ ansible_date_time.date }}
+          
+          ### Ajouté
+          - Configuration initiale du cluster Kubernetes
+          - Rôle `common` pour la configuration de base
+          - Rôle `k8s-master` pour le nœud master
+          - Rôle `k8s-worker` pour les nœuds workers
+          - Rôle `monitoring` avec stack complète :
+            - Prometheus pour les métriques
+            - Grafana pour la visualisation
+            - Loki pour les logs
+            - Promtail pour la collecte de logs
+            - Node Exporter pour les métriques système
+            - Kube-State-Metrics pour les métriques Kubernetes
+          - Support de Metrics Server
+          - Alertes Prometheus préconfigurées
+          - Dashboards Grafana
+          - Documentation complète
+          
+          ### Sécurité
+          - Configuration RBAC pour Prometheus
+          - ServiceAccount tokens sécurisés
+          - Certificats TLS pour l'API Kubernetes
+          
+          ## [Non publié]
+          
+          ### À venir
+          - Support Helm charts
+          - Intégration CI/CD
+          - Tests Molecule
+          - Support multi-distribution (CentOS, RHEL)
+          - HA Master configuration
+          - Backup automatique
+          - Certificate rotation automatique
+
+    # =========================================================================
+    # 7. CRÉATION DES SCRIPTS UTILITAIRES
+    # =========================================================================
+    - name: Créer répertoire scripts s'il n'existe pas
+      ansible.builtin.file:
+        path: "{{ project_dir }}/scripts"
+        state: directory
+        mode: '0755'
+
+    - name: Créer script de publication Galaxy
+      ansible.builtin.copy:
+        dest: "{{ project_dir }}/scripts/publish-to-galaxy.sh"
+        mode: '0755'
+        backup: true
+        content: |
+          #!/bin/bash
+          set -euo pipefail
+          
+          # ==================================================================
+          # Script de publication sur Ansible Galaxy
+          # ==================================================================
+          
+          GITHUB_USER="{{ github_username }}"
+          GITHUB_REPO="{{ github_repo }}"
+          VERSION="{{ roles_version }}"
+          
+          echo "════════════════════════════════════════════════════════════"
+          echo "  Publication sur Ansible Galaxy"
+          echo "════════════════════════════════════════════════════════════"
+          echo ""
+          
+          # Vérifications préalables
+          echo "1️⃣  Vérifications..."
+          
+          if ! command -v ansible-galaxy &> /dev/null; then
+              echo "❌ ansible-galaxy n'est pas installé"
+              exit 1
+          fi
+          
+          if ! git remote -v | grep -q "github.com"; then
+              echo "❌ Pas de remote GitHub configuré"
+              exit 1
+          fi
+          
+          echo "✅ Prérequis OK"
+          echo ""
+          
+          # Vérifier que tout est commité
+          echo "2️⃣  Vérification Git..."
+          
+          if [[ -n $(git status -s) ]]; then
+              echo "⚠️  Modifications non commitées détectées"
+              echo "Voulez-vous continuer ? (y/N)"
+              read -r response
+              if [[ ! "$response" =~ ^[Yy]$ ]]; then
+                  exit 0
+              fi
+          fi
+          
+          echo "✅ Repository propre"
+          echo ""
+          
+          # Tag Git
+          echo "3️⃣  Création du tag v${VERSION}..."
+          
+          if git tag | grep -q "v${VERSION}"; then
+              echo "⚠️  Le tag v${VERSION} existe déjà"
+          else
+              git tag -a "v${VERSION}" -m "Release version ${VERSION}"
+              git push origin "v${VERSION}"
+              echo "✅ Tag créé et pushé"
+          fi
+          echo ""
+          
+          # Publication sur Galaxy
+          echo "4️⃣  Publication sur Galaxy..."
+          echo ""
+          echo "IMPORTANT : Vous devez d'abord :"
+          echo "  1. Vous connecter sur https://galaxy.ansible.com"
+          echo "  2. Connecter votre compte GitHub"
+          echo "  3. Importer le repository"
+          echo ""
+          echo "Commandes :"
+          echo "  ansible-galaxy login"
+          echo "  ansible-galaxy import ${GITHUB_USER} ${GITHUB_REPO}"
+          echo ""
+          echo "Ou via l'interface web :"
+          echo "  https://galaxy.ansible.com/ui/repo/add/"
+          echo ""
+          
+          echo "════════════════════════════════════════════════════════════"
+          echo "  Publication terminée !"
+          echo "════════════════════════════════════════════════════════════"
+
+    - name: Créer script de test des rôles
+      ansible.builtin.copy:
+        dest: "{{ project_dir }}/scripts/test-roles.sh"
+        mode: '0755'
+        backup: true
+        content: |
+          #!/bin/bash
+          set -euo pipefail
+          
+          # ==================================================================
+          # Script de test des rôles Ansible
+          # ==================================================================
+          
+          PROJECT_DIR="{{ project_dir }}"
+          ROLES=({% for role in roles_list %}"{{ role.name }}" {% endfor %})
+          
+          echo "════════════════════════════════════════════════════════════"
+          echo "  Tests des rôles Ansible"
+          echo "════════════════════════════════════════════════════════════"
+          echo ""
+          
+          cd "${PROJECT_DIR}"
+          
+          # Test de syntaxe
+          echo "1️⃣  Vérification de la syntaxe..."
+          for role in "${ROLES[@]}"; do
+              echo -n "  - ${role}: "
+              if ansible-playbook "roles/${role}/tests/test.yml" --syntax-check &>/dev/null; then
+                  echo "✅"
+              else
+                  echo "❌"
+                  ansible-playbook "roles/${role}/tests/test.yml" --syntax-check
+              fi
+          done
+          echo ""
+          
+          # Test des métadonnées Galaxy
+          echo "2️⃣  Vérification des métadonnées Galaxy..."
+          for role in "${ROLES[@]}"; do
+              echo -n "  - ${role}: "
+              if [[ -f "roles/${role}/meta/main.yml" ]]; then
+                  echo "✅ meta/main.yml présent"
+              else
+                  echo "❌ meta/main.yml manquant"
+              fi
+          done
+          echo ""
+          
+          # Test du playbook principal
+          echo "3️⃣  Vérification du playbook principal..."
+          if [[ -f site.yml ]]; then
+              if ansible-playbook site.yml --syntax-check &>/dev/null; then
+                  echo "  ✅ site.yml : syntaxe OK"
+              else
+                  echo "  ❌ site.yml : erreur de syntaxe"
+                  ansible-playbook site.yml --syntax-check
+              fi
+          else
+              echo "  ⚠️  site.yml non trouvé"
+          fi
+          echo ""
+          
+          echo "════════════════════════════════════════════════════════════"
+          echo "  Tests terminés !"
+          echo "════════════════════════════════════════════════════════════"
+
+    # =========================================================================
+    # 8. CRÉATION DU GUIDE DE CONTRIBUTION
+    # =========================================================================
+    - name: Créer CONTRIBUTING.md
+      ansible.builtin.copy:
+        dest: "{{ project_dir }}/CONTRIBUTING.md"
+        mode: '0644'
+        backup: true
+        content: |
+          # Guide de Contribution
+          
+          Merci de votre intérêt pour contribuer à ce projet ! 🎉
+          
+          ## Comment contribuer
+          
+          ### 1. Fork et Clone
+          
+          ```bash
+          # Fork sur GitHub, puis :
+          git clone https://github.com/VOTRE-USERNAME/{{ github_repo }}.git
+          cd {{ github_repo }}
+          git remote add upstream https://github.com/{{ github_username }}/{{ github_repo }}.git
+          ```
+          
+          ### 2. Créer une branche
+          
+          ```bash
+          git checkout -b feature/ma-nouvelle-fonctionnalite
+          # ou
+          git checkout -b fix/correction-bug
+          ```
+          
+          ### 3. Faire vos modifications
+          
+          - Respecter la structure des rôles Ansible
+          - Suivre les conventions de nommage
+          - Ajouter des tests si nécessaire
+          - Mettre à jour la documentation
+          
+          ### 4. Tester vos modifications
+          
+          ```bash
+          # Vérification de la syntaxe
+          ansible-playbook site.yml --syntax-check
+          
+          # Test des rôles
+          ./scripts/test-roles.sh
+          
+          # Test en environnement de dev
+          ansible-playbook -i inventory site.yml --check
+          ```
+          
+          ### 5. Commit et Push
+          
+          ```bash
+          git add .
+          git commit -m "feat: description de la fonctionnalité"
+          # ou
+          git commit -m "fix: description de la correction"
+          
+          git push origin feature/ma-nouvelle-fonctionnalite
+          ```
+          
+          ### 6. Créer une Pull Request
+          
+          Allez sur GitHub et créez une Pull Request vers la branche `main`.
+          
+          ## Conventions
+          
+          ### Messages de commit
+          
+          Utiliser le format [Conventional Commits](https://www.conventionalcommits.org/) :
+          
+          - `feat:` - Nouvelle fonctionnalité
+          - `fix:` - Correction de bug
+          - `docs:` - Documentation uniquement
+          - `style:` - Formatage, sans changement de code
+          - `refactor:` - Refactoring de code
+          - `test:` - Ajout de tests
+          - `chore:` - Maintenance, configuration
+          
+          ## License
+          
+          MIT
+
+    # =========================================================================
+    # 9. CRÉATION DES README PAR RÔLE
+    # =========================================================================
+    - name: Créer README.md pour chaque rôle
+      ansible.builtin.copy:
+        dest: "{{ project_dir }}/roles/{{ item.name }}/README.md"
+        mode: '0644'
+        backup: true
+        content: |
+          # Ansible Role: {{ item.name }}
+          
+          {{ item.description }}
+          
+          ## Description
+          
+          Ce rôle fait partie du projet [{{ github_repo }}](https://github.com/{{ github_username }}/{{ github_repo }}) qui déploie un cluster Kubernetes complet avec monitoring.
+          
+          ## Requirements
+          
+          - Ansible >= {{ ansible_min_version }}
+          - Ubuntu 20.04/22.04 (testé)
+          - Python 3.8+
+          - Accès sudo sur les machines cibles
+          
+          ## Role Variables
+          
+          Les variables disponibles sont documentées dans `defaults/main.yml`.
+          
+          ## Dependencies
+          
+          {% if item.dependencies is defined %}
+          Ce rôle dépend de :
+          
+          {% for dep in item.dependencies %}
+          - `{{ dep.role }}`
+          {% endfor %}
+          {% else %}
+          Aucune dépendance.
+          {% endif %}
+          
+          ## Example Playbook
+          
+          ```yaml
+          ---
+          - name: Exemple d'utilisation du rôle {{ item.name }}
+            hosts: all
+            become: true
+            roles:
+              - role: {{ github_username }}.{{ item.name }}
+          ```
+          
+          ## Installation
+          
+          ### Via GitHub
+          
+          ```yaml
+          # requirements.yml
+          roles:
+            - src: https://github.com/{{ github_username }}/{{ github_repo }}.git
+              scm: git
+              version: main
+              name: {{ item.name }}
+          ```
+          
+          Puis :
+          
+          ```bash
+          ansible-galaxy install -r requirements.yml
+          ```
+          
+          ## Tags
+          
+          {% for tag in item.galaxy_tags %}
+          - `{{ tag }}`
+          {% endfor %}
+          
+          ## License
+          
+          MIT
+          
+          ## Author Information
+          
+          DevOps Team - [{{ github_repo }}](https://github.com/{{ github_username }}/{{ github_repo }})
+      loop: "{{ roles_list }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # =========================================================================
+    # 10. RAPPORT FINAL
+    # =========================================================================
+    - name: Créer rapport de configuration
+      ansible.builtin.copy:
+        dest: "{{ project_dir }}/GALAXY_CONFIG_REPORT.md"
+        mode: '0644'
+        content: |
+          # Rapport de Configuration Galaxy
+          
+          Date : {{ ansible_date_time.iso8601 }}
+          Version : {{ roles_version }}
+          
+          ## ✅ Fichiers créés/mis à jour
+          
+          ### Configuration principale
+          - [x] `requirements.yml` - Installation des rôles via Galaxy
+          - [x] `galaxy.yml` - Configuration pour publication collection
+          - [x] `.gitignore` - Fichiers à ignorer
+          - [x] `CHANGELOG.md` - Historique des versions
+          - [x] `CONTRIBUTING.md` - Guide de contribution
+          
+          ### Rôles
+          
+          {% for role in roles_list %}
+          #### {{ role.name }}
+          - [x] `roles/{{ role.name }}/meta/main.yml` - Métadonnées mises à jour
+          - [x] `roles/{{ role.name }}/README.md` - Documentation créée
+          {% endfor %}
+          
+          ### Scripts
+          - [x] `scripts/publish-to-galaxy.sh` - Script de publication
+          - [x] `scripts/test-roles.sh` - Script de tests
+          
+          ## 📋 Prochaines étapes
+          
+          ### 1. Vérifier les modifications
+          
+          ```bash
+          cd {{ project_dir }}
+          git status
+          git diff
+          ```
+          
+          ### 2. Tester les rôles
+          
+          ```bash
+          ./scripts/test-roles.sh
+          ```
+          
+          ### 3. Commiter les changements
+          
+          ```bash
+          git add .
+          git commit -m "chore: configuration Galaxy et amélioration de la structure"
+          git push origin main
+          ```
+          
+          ### 4. Créer un tag de version
+          
+          ```bash
+          git tag -a v{{ roles_version }} -m "Release {{ roles_version }}"
+          git push origin v{{ roles_version }}
+          ```
+          
+          ### 5. Publier sur Galaxy (optionnel)
+          
+          ```bash
+          ./scripts/publish-to-galaxy.sh
+          ```
+          
+          ## 🔗 Repository
+          
+          https://github.com/{{ github_username }}/{{ github_repo }}
+
+    # =========================================================================
+    # AFFICHAGE DU RÉSUMÉ
+    # =========================================================================
+    - name: Afficher le résumé
+      ansible.builtin.debug:
+        msg:
+          - "════════════════════════════════════════════════════════════════"
+          - "  ✅ Configuration Galaxy terminée avec succès !"
+          - "════════════════════════════════════════════════════════════════"
+          - ""
+          - "📁 Projet : {{ project_dir }}"
+          - "🔗 GitHub : https://github.com/{{ github_username }}/{{ github_repo }}"
+          - "📦 Version : {{ roles_version }}"
+          - ""
+          - "📋 Fichiers créés/mis à jour :"
+          - "  • requirements.yml"
+          - "  • galaxy.yml"
+          - "  • CHANGELOG.md"
+          - "  • CONTRIBUTING.md"
+          - "  • .gitignore"
+          - "  • 4 x roles/*/README.md"
+          - "  • 4 x roles/*/meta/main.yml (mis à jour)"
+          - "  • scripts/publish-to-galaxy.sh"
+          - "  • scripts/test-roles.sh"
+          - "  • GALAXY_CONFIG_REPORT.md"
+          - ""
+          - "🚀 Prochaines étapes :"
+          - "  1. cd {{ project_dir }}"
+          - "  2. ./scripts/test-roles.sh"
+          - "  3. git status  # Voir les changements"
+          - "  4. git add ."
+          - "  5. git commit -m 'chore: Galaxy configuration'"
+          - "  6. git push origin main"
+          - ""
+          - "📄 Voir le rapport complet : GALAXY_CONFIG_REPORT.md"
+          - "════════════════════════════════════════════════════════════════"

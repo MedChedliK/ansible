@@ -1,0 +1,37 @@
+# BEGIN ANSIBLE MANAGED BLOCK
+# Ansible
+*.retry
+.ansible/
+/tmp/
+/ansible_facts/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+venv/
+
+# Galaxy
+*.tar.gz
+releases/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log
+
+# Secrets (IMPORTANT !)
+**/secrets.yml
+**/vault.yml
+**/*_secret*
+**/*_password*
+# END ANSIBLE MANAGED BLOCK

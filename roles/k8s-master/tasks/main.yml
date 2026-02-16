@@ -1,0 +1,92 @@
+---
+- name: Set master IP from ansible facts
+  ansible.builtin.set_fact:
+    master_ip: "{{ ansible_default_ipv4.address }}"
+
+- name: Check if cluster is initialized
+  ansible.builtin.stat:
+    path: /etc/kubernetes/admin.conf
+  register: k8s_initialized
+
+- name: Initialize Kubernetes cluster
+  ansible.builtin.shell: |
+    set -o pipefail
+    kubeadm init --control-plane-endpoint={{ master_ip }} \
+      --apiserver-advertise-address={{ master_ip }} \
+      --pod-network-cidr={{ pod_network_cidr }}
+  args:
+    executable: /bin/bash
+  when: not k8s_initialized.stat.exists
+  register: init_out
+
+- name: Create .kube directory for root
+  ansible.builtin.file:
+    path: /root/.kube
+    state: directory
+    mode: '0700'
+    owner: root
+    group: root
+
+- name: Copy admin.conf for root
+  ansible.builtin.copy:
+    remote_src: true
+    src: /etc/kubernetes/admin.conf
+    dest: /root/.kube/config
+    mode: '0600'
+    owner: root
+    group: root
+
+- name: Create .kube directory for user
+  ansible.builtin.file:
+    path: "/home/{{ ansible_user }}/.kube"
+    state: directory
+    mode: '0700'
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+
+- name: Copy admin.conf for user
+  ansible.builtin.copy:
+    remote_src: true
+    src: /etc/kubernetes/admin.conf
+    dest: "/home/{{ ansible_user }}/.kube/config"
+    mode: '0600'
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+
+- name: Check if Flannel is already installed
+  ansible.builtin.shell: kubectl get pods -n kube-flannel 2>/dev/null | grep -q flannel
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: flannel_check
+  failed_when: false
+  changed_when: false
+
+- name: Install Flannel CNI
+  ansible.builtin.shell: |
+    kubectl apply -f https://raw.githubusercontent.com/flannel-io/flannel/master/Documentation/kube-flannel.yml
+  args:
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  when: flannel_check.rc != 0
+
+- name: Wait for Flannel pods to be ready
+  ansible.builtin.shell: |
+    kubectl wait --for=condition=ready pod -l app=flannel -n kube-flannel --timeout=300s
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  when: flannel_check.rc != 0
+  failed_when: false
+
+- name: Generate join command
+  ansible.builtin.command: kubeadm token create --print-join-command
+  register: join_command
+  changed_when: false
+
+- name: Save join command locally
+  ansible.builtin.copy:
+    content: "{{ join_command.stdout }}"
+    dest: /tmp/k8s_join_command
+    mode: '0644'
+  delegate_to: localhost
+  become: false

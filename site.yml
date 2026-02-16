@@ -1,0 +1,38 @@
+---
+- name: Setup Kubernetes cluster
+  hosts: kubernetes
+  become: true
+  tags: common
+  roles:
+    - common
+
+- name: Setup Kubernetes master
+  hosts: masters
+  become: true
+  tags: master
+  roles:
+    - k8s-master
+
+- name: Setup Kubernetes workers
+  hosts: workers
+  become: true
+  tags: worker
+  roles:
+    - k8s-worker
+
+- name: Install Node Exporter on all nodes
+  hosts: kubernetes
+  become: true
+  tags: node_exporter
+  tasks:
+    - name: Include node exporter tasks
+      ansible.builtin.include_role:
+        name: monitoring
+        tasks_from: node-exporter.yml
+
+- name: Setup complete monitoring stack
+  hosts: monitoring
+  become: true
+  tags: monitoring
+  roles:
+    - monitoring

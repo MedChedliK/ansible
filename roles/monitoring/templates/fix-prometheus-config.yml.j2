@@ -1,0 +1,27 @@
+---
+- name: Fix Prometheus Configuration
+  hosts: k8s_master
+  become: yes
+
+  tasks:
+    - name: Backup current config
+      copy:
+        src: /etc/prometheus/prometheus.yml
+        dest: /etc/prometheus/prometheus.yml.backup
+        remote_src: yes
+
+    - name: Deploy fixed configuration
+      template:
+        src: roles/monitoring/templates/prometheus-fixed.yml.j2
+        dest: /etc/prometheus/prometheus.yml
+        owner: prometheus
+        group: prometheus
+        mode: '0644'
+        validate: 'promtool check config %s'
+      notify: Restart Prometheus
+
+  handlers:
+    - name: Restart Prometheus
+      systemd:
+        name: prometheus
+        state: restarted
