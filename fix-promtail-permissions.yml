@@ -1,0 +1,102 @@
+---
+- name: Fix Promtail permissions for Kubernetes pod logs
+  hosts: monitoring
+  become: yes
+  
+  tasks:
+    - name: Stop Promtail service
+      systemd:
+        name: promtail
+        state: stopped
+      ignore_errors: yes
+
+    - name: Install ACL package
+      apt:
+        name: acl
+        state: present
+        update_cache: yes
+
+    - name: Add promtail user to adm group
+      user:
+        name: promtail
+        groups: adm
+        append: yes
+
+    - name: Add promtail user to systemd-journal group
+      user:
+        name: promtail
+        groups: systemd-journal
+        append: yes
+
+    - name: Set recursive ACL on /var/log/pods for promtail
+      shell: |
+        setfacl -R -m u:promtail:rX /var/log/pods/ 2>/dev/null || true
+        setfacl -R -d -m u:promtail:rX /var/log/pods/ 2>/dev/null || true
+     
+    - name: Set ACL on /var/log directory
+      shell: |
+        setfacl -m u:promtail:rX /var/log
+      ignore_errors: yes
+
+    - name: Ensure promtail data directory exists
+      file:
+        path: /var/lib/promtail
+        state: directory
+        owner: promtail
+        group: promtail
+        mode: '0755'
+
+    - name: Create systemd override directory for promtail
+      file:
+        path: /etc/systemd/system/promtail.service.d
+        state: directory
+        mode: '0755'
+
+    - name: Add SupplementaryGroups to promtail service
+      copy:
+        dest: /etc/systemd/system/promtail.service.d/override.conf
+        content: |
+          [Service]
+          SupplementaryGroups=adm systemd-journal
+        mode: '0644'
+
+    - name: Reload systemd daemon
+      systemd:
+        daemon_reload: yes
+
+    - name: Start and enable Promtail service
+      systemd:
+        name: promtail
+        state: started
+        enabled: yes
+
+    - name: Wait for Promtail to start
+      wait_for:
+        timeout: 10
+
+    - name: Check Promtail status
+      command: systemctl is-active promtail
+      register: promtail_status
+      changed_when: false
+      failed_when: false
+
+    - name: Check for permission errors in logs
+      shell: journalctl -u promtail -n 50 --no-pager | grep -c "permission denied" || echo "0"
+      register: error_count
+      changed_when: false
+
+    - name: Display Promtail status
+      debug:
+        msg: 
+          - "Host: {{ inventory_hostname }}"
+          - "Status: {{ promtail_status.stdout }}"
+          - "Permission errors: {{ error_count.stdout }}"
+
+    - name: Verify promtail groups
+      command: id promtail
+      register: promtail_id
+      changed_when: false
+
+    - name: Display promtail user info
+      debug:
+        var: promtail_id.stdout

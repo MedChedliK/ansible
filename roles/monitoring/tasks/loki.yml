@@ -33,7 +33,7 @@
     url: "https://github.com/grafana/loki/releases/download/v{{ loki_version }}/loki-linux-amd64.zip"
     dest: /tmp/loki.zip
     mode: '0644'
-  when:
+  when: 
     - inventory_hostname in groups['monitoring']
     - not loki_binary.stat.exists
 
@@ -48,7 +48,7 @@
     src: /tmp/loki.zip
     dest: /tmp/
     remote_src: true
-  when:
+  when: 
     - inventory_hostname in groups['monitoring']
     - not loki_binary.stat.exists
 
@@ -60,7 +60,7 @@
     mode: '0755'
     owner: loki
     group: loki
-  when:
+  when: 
     - inventory_hostname in groups['monitoring']
     - not loki_binary.stat.exists
 
